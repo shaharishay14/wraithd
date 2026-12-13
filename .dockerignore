@@ -1,0 +1,15 @@
+# Kept out of the Docker build context: big, machine-specific or rebuilt inside the image
+.git
+.venv
+.claude
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+build
+dist
+*.egg-info
+eval-results
+frontend/node_modules
+src/wraithd/ui
+src/local_agent
