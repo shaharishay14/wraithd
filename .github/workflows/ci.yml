@@ -23,6 +23,50 @@ jobs:
       - name: The golden evals, offline (scripted models; the table is in the log)
         run: uv run python -m wraithd.evals --scripted --out "$RUNNER_TEMP/evals"
 
+  docker:
+    # The PR gate, in the Docker image: lint, tests, the offline evals, and a fail if any eval that passes on main
+    # doesn't pass here (scripts/eval_gate.py against main's scripts/eval_baseline.json)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: wraithd:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Lint
+        run: docker run --rm wraithd:ci ruff check
+      - name: Tests
+        run: docker run --rm wraithd:ci pytest -q -p no:cacheprovider
+      - name: Evals (scripted, offline)
+        run: |
+          mkdir -p "$RUNNER_TEMP/evals"
+          docker run --rm -v "$RUNNER_TEMP/evals:/out" wraithd:ci python -m wraithd.evals --scripted --out /out
+      - name: The baseline from main (the PR's own, if main has none yet)
+        run: |
+          if git fetch --depth=1 origin main && git show FETCH_HEAD:scripts/eval_baseline.json > "$RUNNER_TEMP/baseline.json"; then
+            echo "Gating against main's baseline."
+          else
+            cp scripts/eval_baseline.json "$RUNNER_TEMP/baseline.json"
+            echo "main has no baseline yet: gating against this branch's."
+          fi
+      - name: Eval gate (fails if any eval regressed)
+        run: >
+          docker run --rm -v "$RUNNER_TEMP:/ci" wraithd:ci
+          python scripts/eval_gate.py /ci/evals/report.json --baseline /ci/baseline.json
+      - name: Keep the eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: |
+            ${{ runner.temp }}/evals/report.json
+            ${{ runner.temp }}/evals/report.md
+
   wheel:
     # The release build: the web UI from frontend/ into the wheel, the wheel installed as a uv tool, and a wheel
     # built without the UI (it must still build; the daemon then serves its placeholder)
